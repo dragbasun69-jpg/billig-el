@@ -53,3 +53,6 @@ Under **Settings → Secrets and variables → Actions → Variables** (alla är
 - Priserna är **spotpris utan moms och avgifter**. Det påverkar inte vilka kvartar som är billigast.
 - Varje dag committas filen `skickat.txt`. Det håller dessutom repot aktivt, så att GitHub inte stänger av schemat.
 - Allt är gratis: GitHub Actions, GitHub Pages, ntfy.sh och elprisetjustnu.se.
+- GitHubs schemalagda körningar kan komma flera timmar för sent eller utebli. Därför startas
+  workflowet varje timme, och en körning som kommer igång väntar själv in morgondagens priser.
+  Räcker inte körtiden startar den en ny körning som fortsätter vänta.

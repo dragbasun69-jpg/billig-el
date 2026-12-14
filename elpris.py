@@ -10,6 +10,7 @@ Bara standardbiblioteket används, så inget behöver installeras.
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta
@@ -217,11 +218,11 @@ def kor(cfg, nu=None, kvartar=None):
     if kvartar is None:
         if not cfg["torrkorning"] and redan_skickat(imorgon):
             print(f"Redan skickat för {imorgon}.")
-            return False
+            return "klart"
         kvartar = hamta_priser(imorgon, cfg["elomrade"])
         if not kvartar:
             print(f"Priserna för {imorgon} är inte publicerade än.")
-            return False
+            return "vanta"
 
     perioder = billigaste_perioder(kvartar, cfg["antal"])
     titel, text, dygnssnitt = bygg_plan(imorgon, kvartar, perioder, cfg)
@@ -240,11 +241,65 @@ def kor(cfg, nu=None, kvartar=None):
     if not cfg["torrkorning"]:
         markera_skickat(imorgon)
     print(f"Klart: {len(perioder)} billiga perioder för {imorgon}.")
-    return True
+    return "skickat"
+
+
+# ---------- Vänta in priserna ----------
+#
+# GitHubs schemalagda körningar kan komma många timmar för sent eller inte alls.
+# Därför väntar varje körning själv tills morgondagens priser finns. Räcker inte
+# tiden (en körning får gå högst 6 timmar) startar workflowet en ny körning som
+# fortsätter vänta. Så räcker det att GitHub startar en enda körning per dygn.
+
+BORJA_FRAGA = (12, 30)              # klockslag då vi börjar fråga efter priserna
+FRAGA_VAR_MINUT = 10                # hur ofta vi frågar därefter
+MAX_KORTID = timedelta(hours=5, minutes=30)
+
+
+def vanta_och_kor(cfg):
+    deadline = datetime.now(TZ) + MAX_KORTID
+    senaste_fel = None
+    while True:
+        nu = datetime.now(TZ)
+        imorgon = (nu + timedelta(days=1)).date()
+        if redan_skickat(imorgon):
+            print(f"Redan skickat för {imorgon}.")
+            return "klart"
+        borja = nu.replace(hour=BORJA_FRAGA[0], minute=BORJA_FRAGA[1],
+                           second=0, microsecond=0)
+        if nu < borja:
+            vakna = borja
+        else:
+            try:
+                if kor(cfg, nu=nu) == "skickat":
+                    return "skickat"
+                senaste_fel = None
+            except Exception as fel:  # noqa: BLE001  tillfälligt fel, försök igen
+                print(f"Fel, försöker igen om {FRAGA_VAR_MINUT} min: {fel}", flush=True)
+                senaste_fel = fel
+            vakna = nu + timedelta(minutes=FRAGA_VAR_MINUT)
+        vakna = min(vakna, deadline)
+        print(f"Väntar till {vakna:%H:%M}.", flush=True)
+        time.sleep(max(0, (vakna - datetime.now(TZ)).total_seconds()))
+        if datetime.now(TZ) >= deadline:
+            if senaste_fel:
+                raise RuntimeError(f"Gav upp efter upprepade fel: {senaste_fel}")
+            print("Körtiden är slut, en ny körning tar över.")
+            return "fortsatt"
+
+
+def spara_resultat(resultat):
+    utfil = os.environ.get("GITHUB_OUTPUT")
+    if utfil:
+        with open(utfil, "a", encoding="utf-8") as f:
+            f.write(f"resultat={resultat}\n")
 
 
 if __name__ == "__main__":
     installningar = config()
-    if not installningar["topic"] and not installningar["torrkorning"]:
+    if installningar["torrkorning"]:
+        kor(installningar)
+        sys.exit()
+    if not installningar["topic"]:
         sys.exit("NTFY_TOPIC saknas. Lägg in den som secret i GitHub.")
-    kor(installningar)
+    spara_resultat(vanta_och_kor(installningar))

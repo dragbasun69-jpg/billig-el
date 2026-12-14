@@ -1,12 +1,16 @@
 name: Elprisnotis
 
+# GitHub startar körningar på schemat (ofta försenat). Varje körning väntar
+# sedan själv in morgondagens priser och startar vid behov en ny körning,
+# så det räcker att någon av de schemalagda körningarna kommer igång per dygn.
 on:
   schedule:
-    - cron: "10,40 11-16 * * *"
+    - cron: "17 * * * *"
   workflow_dispatch:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: elpris
@@ -15,6 +19,7 @@ concurrency:
 jobs:
   notis:
     runs-on: ubuntu-latest
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
 
@@ -22,7 +27,8 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Hämta priser och skicka notiser
+      - name: Vänta på priser och skicka notiser
+        id: elpris
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           ELOMRADE: ${{ vars.ELOMRADE }}
@@ -40,5 +46,12 @@ jobs:
             git config user.email "elpris-bot@users.noreply.github.com"
             git add skickat.txt
             git commit -m "Notiser skickade för $(cat skickat.txt)"
+            git pull --rebase
             git push
           fi
+
+      - name: Starta en ny körning som fortsätter vänta
+        if: steps.elpris.outputs.resultat == 'fortsatt'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run elpris.yml --ref "${{ github.ref_name }}"
